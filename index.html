@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Scene Studio</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#1d1a4e">
+<style>
+:root{color-scheme:light;--bg:#f3f4fb;--card:#fff;--ink:#1d1a4e;--line:#c9c9e6}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#12102e;--card:#1c1944;--ink:#eeedff;--line:#3c387a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif;padding:env(safe-area-inset-top) 14px env(safe-area-inset-bottom)}
+main{max-width:640px;margin:auto}
+h1{font-size:2.2rem;margin:20px 0 0;border-bottom:6px solid #ffb000}
+h2{margin:0 0 8px;font-size:1.1rem}
+section,article{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin:14px 0}
+input,textarea{width:100%;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;margin:4px 0}
+button{font:inherit;font-weight:700;background:#ffb000;color:#1d1a4e;border:0;border-radius:8px;padding:10px 14px;margin:4px 4px 4px 0}
+button:disabled{opacity:.5}
+a{color:inherit;font-weight:700}
+iframe{width:100%;border:0;border-radius:8px;background:#000;aspect-ratio:16/9}
+#msg{position:sticky;bottom:env(safe-area-inset-bottom);background:var(--ink);color:var(--bg);padding:10px;border-radius:8px}
+#msg:empty{display:none}
+</style>
+</head>
+<body><main>
+<h1>Scene Studio</h1>
+<p>Turn your script into video scenes in your own style.</p>
+<section><h2>1. Connect Gemini</h2>
+<input id="key" type="password" placeholder="Paste your Gemini API key">
+<label>Model <input id="model"></label>
+</section>
+<section><h2>2. Teach your style</h2>
+<input id="imgs" type="file" accept="image/*" multiple>
+<button id="analyze">Analyze screenshots</button>
+<textarea id="style" rows="8" placeholder="Your style guide appears here. You can edit it."></textarea>
+<p>Videos learned: <b id="count">0</b></p>
+</section>
+<section><h2>3. Make scenes</h2>
+<textarea id="script" rows="6" placeholder="Paste or explain your script (one part at a time for long videos)"></textarea>
+<button id="make">Make scenes</button>
+<div id="scenes"></div>
+<button id="learn">Finish video and learn from it</button>
+</section>
+<p id="msg" role="status"></p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem('ss_'+k))??d}catch{return d}};
+const save=(k,v)=>{try{localStorage.setItem('ss_'+k,JSON.stringify(v))}catch{say('Could not save. Copy your style guide somewhere safe.')}};
+const say=t=>$('msg').textContent=t;
+let scenes=load('scenes',[]),notes=load('notes',[]),count=load('count',0);
+for(const[id,d]of[['key',''],['model','gemini-3.8-flash'],['style',''],['script','']]){
+  $(id).value=load(id,d);
+  $(id).oninput=()=>save(id,$(id).value);
+}
+
+async function ai(parts,json){
+  const key=$('key').value.trim();
+  if(!key)throw Error('Paste your Gemini API key in step 1.');
+  const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${$('model').value.trim()}:generateContent`,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify({contents:[{role:'user',parts}],generationConfig:json?{responseMimeType:'application/json'}:{}})});
+  const d=await r.json();
+  if(!r.ok)throw Error(r.status==429?'Free limit reached. Wait and try again.':d.error?.message||'Request failed.');
+  const t=(d.candidates?.[0]?.content?.parts||[]).filter(p=>!p.thought).map(p=>p.text||'').join('');
+  if(!t)throw Error('No answer came back. Try again.');
+  return json?JSON.parse(t):t;
+}
+
+async function run(btn,text,fn){
+  btn.disabled=true;say(text);
+  try{await fn();say('Done.')}catch(e){say(e.message)}
+  btn.disabled=false;
+}
+
+const RULES='Each scene is {"title":string,"seconds":number from 3 to 15,"code":string}. "code" is the BODY of a JavaScript function draw(ctx,t,W,H) that paints one full frame at time t seconds on a 1280x720 canvas. Paint the background first, animate using t, keep text large and inside margins, wrap long lines. Use only the canvas 2D API: no images, external fonts, network or DOM.';
+
+async function shrink(file){
+  const b=await createImageBitmap(file),s=Math.min(1,1024/Math.max(b.width,b.height)),c=document.createElement('canvas');
+  c.width=b.width*s;c.height=b.height*s;
+  c.getContext('2d').drawImage(b,0,0,c.width,c.height);
+  return{inline_data:{mime_type:'image/jpeg',data:c.toDataURL('image/jpeg',.8).split(',')[1]}};
+}
+
+$('analyze').onclick=e=>run(e.target,'Studying your visuals…',async()=>{
+  const files=[...$('imgs').files].slice(0,12);
+  if(!files.length)throw Error('Choose some screenshots first.');
+  const parts=await Promise.all(files.map(shrink));
+  parts.push({text:'These are frames from my YouTube videos. Write a short style guide (hex colours, typography, layout, motion, tone) that a canvas animator can follow. Merge it with my current guide, if any:\n'+$('style').value});
+  $('style').value=await ai(parts);save('style',$('style').value);
+});
+
+function player(sc){
+  const src=JSON.stringify(String(sc.code)).replace(/</g,'\\u003c');
+  return `<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline' 'unsafe-eval';style-src 'unsafe-inline'"><style>body{margin:0;background:#000}canvas{width:100%}</style><canvas width="1280" height="720"></canvas><script>
+const c=document.querySelector('canvas'),x=c.getContext('2d'),S=${+sc.seconds||6};
+let draw,start,rec,raf;
+try{draw=new Function('ctx','t','W','H',${src})}catch(e){draw=()=>{throw e}}
+function paint(t){x.save();try{draw(x,t,1280,720)}catch(e){x.fillStyle='#fff';x.font='28px sans-serif';x.fillText('Scene error, tap Fix: '+e.message,40,60)}x.restore()}
+function frame(n){start??=n;const t=(n-start)/1000;paint(Math.min(t,S));if(t<S)raf=requestAnimationFrame(frame);else if(rec){rec.stop();rec=null}}
+function play(){cancelAnimationFrame(raf);start=null;raf=requestAnimationFrame(frame)}
+onmessage=e=>{if(e.data=='record'){if(rec)return;const type=['video/mp4','video/webm'].find(m=>MediaRecorder.isTypeSupported(m)),bits=[];paint(0);rec=new MediaRecorder(c.captureStream(30),{mimeType:type,videoBitsPerSecond:8e6});rec.ondataavailable=v=>bits.push(v.data);rec.onstop=()=>parent.postMessage(new Blob(bits,{type}),'*');rec.start()}play()};
+play();
+<\/script>`;
+}
+
+function render(){
+  $('scenes').replaceChildren(...scenes.map((sc,i)=>{
+    const a=document.createElement('article');
+    a.innerHTML='<h2></h2><iframe sandbox="allow-scripts"></iframe><button>Replay</button><button>Record video</button><a></a><input placeholder="What should change?"><button>Fix scene</button><button>I like this</button>';
+    a.querySelector('h2').textContent=`${i+1}. ${sc.title}`;
+    const f=a.querySelector('iframe'),inp=a.querySelector('input'),[replay,record,fix,like]=a.querySelectorAll('button');
+    f.srcdoc=player(sc);
+    replay.onclick=()=>f.contentWindow.postMessage('play','*');
+    record.onclick=()=>{say('Recording… keep this scene on screen.');f.contentWindow.postMessage('record','*')};
+    fix.onclick=()=>run(fix,'Fixing the scene…',async()=>{
+      const want=inp.value.trim();
+      if(!want)throw Error('Write what should change.');
+      const n=await ai([{text:`${RULES}\nStyle guide:\n${$('style').value}\nScene:\n${JSON.stringify(sc)}\nChange: ${want}\nReturn the corrected scene as JSON.`}],true);
+      scenes[i]=[n].flat()[0];notes.push('Asked to change: '+want);
+      save('scenes',scenes);save('notes',notes);render();
+    });
+    like.onclick=()=>{notes.push('Liked scene: '+sc.title+'\n'+String(sc.code).slice(0,1500));save('notes',notes);say('Noted. It counts when you finish the video.')};
+    return a;
+  }));
+}
+
+onmessage=e=>{
+  const card=[...document.querySelectorAll('article')].find(a=>a.querySelector('iframe').contentWindow===e.source);
+  if(!card||!(e.data instanceof Blob))return;
+  const a=card.querySelector('a');
+  if(a.href)URL.revokeObjectURL(a.href);
+  a.href=URL.createObjectURL(e.data);
+  a.download=`${card.querySelector('h2').textContent.replace(/\W+/g,'-')}.${e.data.type.includes('mp4')?'mp4':'webm'}`;
+  a.textContent='Save video';
+  say('Video ready. Tap "Save video".');
+};
+
+$('make').onclick=e=>run(e.target,'Writing scenes… this can take a minute.',async()=>{
+  const s=$('script').value.trim();
+  if(!s)throw Error('Add your script first.');
+  const out=await ai([{text:`You create animated YouTube visuals. Split the script into at most 6 scenes and return a JSON array. ${RULES}\nStyle guide:\n${$('style').value||'Clean, bold, high contrast.'}\nScript:\n${s}`}],true);
+  scenes=[out.scenes||out].flat();save('scenes',scenes);render();
+});
+
+$('learn').onclick=e=>run(e.target,'Learning from this video…',async()=>{
+  if(!scenes.length)throw Error('Make scenes first.');
+  $('style').value=await ai([{text:`Update my visual style guide using this finished video. Give most weight to my feedback. Keep it under 600 words and return only the guide.\nGuide:\n${$('style').value}\nFeedback:\n${notes.join('\n')}\nFinal scenes:\n${JSON.stringify(scenes).slice(0,20000)}`}]);
+  save('style',$('style').value);
+  notes=[];save('notes',notes);save('count',++count);$('count').textContent=count;
+});
+
+$('count').textContent=count;
+render();
+navigator.serviceWorker?.register('sw.js');
+</script>
+</body>
+</html>
