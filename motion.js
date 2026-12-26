@@ -60,13 +60,14 @@ box(50,40,(VW-100)*Math.max(.02,Math.min(1,t/total)),14,7,'#3df0ff');
 if(i&&s<.2){ctx.fillStyle=`rgba(255,255,255,${.6*(1-s*5)})`;ctx.fillRect(0,0,VW,VH)}
 }
 
+window.motionEngine=engine;
 const total=d=>Math.round(d.reduce((a,g)=>a+g.dur,0)*10)/10;
 const clean=a=>a.map(g=>({title:String(g.title||'').slice(0,34),emoji:String(g.emoji||'✨'),type:g.type,items:[g.items||[]].flat().slice(0,3).map(String),lines:[g.lines||[]].flat().map(String).filter(l=>l.trim())})).filter(g=>g.lines.length).map(g=>{if(g.type=='meter')g.items=[g.items[0]||''];g.dur=Math.max(3.5,g.lines.join(' ').split(/\s+/).length/2.4+.8);return g});
 
 /* works with no AI at all */
 const EMOJI=[[/sleep/i,'😴'],[/test|quiz|exam/i,'📝'],[/stud|learn|read|book|revis/i,'📚'],[/money|earn|rupee/i,'💰'],[/brain|mind|think/i,'🧠'],[/batter|electric|power/i,'🔋'],[/phone/i,'📱'],[/habit|goal/i,'🎯'],[/time|day|hour/i,'⏰'],[/code|\bAI\b|app/i,'💻']];
 const short=l=>l.split(' ').slice(0,4).join(' ').replace(/[.,!?:।]+$/,'');
-const plain=s=>{const l=(s.match(/[^.!?।\n]+[.!?।]*/g)||[s]).map(v=>v.trim()).filter(Boolean),out=[];for(let i=0;i<l.length;i+=2){const lines=l.slice(i,i+2);out.push({title:short(lines[0]),emoji:(EMOJI.find(([r])=>r.test(lines.join(' ')))||[0,'✨'])[1],type:i&&i+2>=l.length?'cta':'cards',items:lines.map(short),lines})}return out};
+const plain=s=>{const l=(s.match(/[^.!?।\n]+[.!?।]*/g)||[s]).map(v=>v.trim()).filter(Boolean),out=[];for(let i=0;i<l.length;i+=2){const lines=l.slice(i,i+2);out.push({title:short(lines[0]),emoji:(EMOJI.find(([r])=>r.test(lines.join(' ')))||[0,'✨'])[1],type:i&&i+2>=l.length?'cta':'cards',items:i&&i+2>=l.length?['Follow for more']:[],lines})}return out};
 
 const board=async ask=>{
   const r=await ai([{text:`Storyboard one continuous animated video. Return only a JSON array of 4 to 8 segments, each {"title":"max 4 words","emoji":"one emoji","type":"cards|flow|versus|meter|cta","items":["up to 3 labels, max 3 words each"],"lines":["script sentences spoken in this segment, copied word for word"]}. Together the lines cover the whole script in order. flow = steps, versus = wrong answer then right one, meter = something filling up, cta = ending only.\n${ask}`}]);
