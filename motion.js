@@ -3,7 +3,7 @@
 function engine(ctx,t,W,H,D,total){
 const tall=H>W,VW=tall?1080:1920,VH=tall?1920:1080,cx=VW/2;
 ctx.scale(W/VW,H/VH);
-const cl=v=>Math.max(0,Math.min(1,v)),pop=v=>{v=cl(v);return 1+2.7*(v-1)**3+1.7*(v-1)**2};
+const cl=v=>Math.max(0,Math.min(1,v)),pop=v=>{v=cl(v);return Math.max(0,1+2.7*(v-1)**3+1.7*(v-1)**2)};
 const font=n=>ctx.font=`800 ${n}px "Baloo 2",system-ui,sans-serif`;
 const text=(str,x,y,n,col='#fff',max=VW-140)=>{font(n);ctx.fillStyle=col;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(str,x,y,max)};
 const box=(x,y,w,h,r,fill,line)=>{ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fillStyle=fill;ctx.fill();if(line){ctx.strokeStyle=line;ctx.lineWidth=7;ctx.stroke()}};
@@ -88,9 +88,9 @@ $('make').onclick=async()=>{
 };
 
 const prevPlayer=player;
-player=sc=>sc.motion?prevPlayer({...sc,code:`(${engine})(ctx,t,W,H,${JSON.stringify(sc.motion)},${+sc.seconds})`})
+player=sc=>(sc.motion?prevPlayer({...sc,code:`(${engine})(ctx,t,W,H,${JSON.stringify(sc.motion)},${+sc.seconds})`})
   .replace("style-src 'unsafe-inline'","style-src 'unsafe-inline' https://fonts.googleapis.com;font-src https://fonts.gstatic.com")
-  .replace('<style>',`<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@800&display=swap"><script>document.fonts.load('800 40px "Baloo 2"')<\/script><style>`):prevPlayer(sc);
+  .replace('<style>',`<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@800&display=swap"><script>document.fonts.load('800 40px "Baloo 2"')<\/script><style>`):prevPlayer(sc)).replace('function paint(t){','function paint(t){x.setTransform(1,0,0,1,0,0);');
 
 const prevRender=render;
 render=()=>{
@@ -108,5 +108,24 @@ render=()=>{
     });
   });
 };
+/* while recording: full screen and phone awake, so drawing is not paused */
+let lock,busy,spoiled,timer;
+const FULL='position:fixed;inset:0;width:100%;height:100%;aspect-ratio:auto;z-index:99;border-radius:0';
+const done=()=>{busy=false;clearTimeout(timer);document.querySelectorAll('iframe').forEach(f=>f.style.cssText='');lock?.release();lock=null};
+const innerRender=render;
+render=()=>{
+  innerRender();
+  document.querySelectorAll('#scenes article').forEach((a,i)=>{
+    const f=a.querySelector('iframe'),b=[...a.querySelectorAll('button')].find(n=>n.textContent=='Record video'),old=b.onclick;
+    b.onclick=async()=>{
+      done();busy=true;spoiled=false;f.style.cssText=FULL;
+      try{lock=await navigator.wakeLock.request('screen')}catch{}
+      old();timer=setTimeout(done,(+scenes[i].seconds+8)*1000);
+    };
+  });
+};
+const prevMessage=onmessage;
+onmessage=e=>{prevMessage(e);if(e.data instanceof Blob){done();if(spoiled)say('You left the app while recording, so the video may be cut short. Record again.')}};
+document.addEventListener('visibilitychange',()=>{if(busy&&document.hidden)spoiled=true});
 render();
 })();
