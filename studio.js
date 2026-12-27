@@ -84,17 +84,53 @@ seg.children[0].onclick=()=>mode(false);seg.children[1].onclick=()=>mode(true);
 mode(load('mode',false));
 
 /* HTML to video */
-const RECORDER=`<script>addEventListener('load',()=>{
-const c=[...document.querySelectorAll('canvas')].sort((a,b)=>b.width*b.height-a.width*a.height)[0];
+/* before the file's own scripts: keep 3D (WebGL) frames readable */
+const PATCH=String.raw`<script>(()=>{const g=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(t,o){return g.call(this,t,/webgl/.test(t)?{...o,preserveDrawingBuffer:true}:o)}})()</script>`;
+/* records every layer: page colours, gradients and all canvases */
+const RECORDER=String.raw`<script>addEventListener('load',()=>{
+const main=()=>[...document.querySelectorAll('canvas')].filter(c=>c.offsetWidth).sort((a,b)=>b.width*b.height-a.width*a.height)[0];
 const send=m=>parent.postMessage(m,'*');
+const root=e=>e===document.body||e===document.documentElement;
+const area=(e,s)=>{
+if(root(e))return{left:0,top:0,width:innerWidth,height:innerHeight};
+const r=e.getBoundingClientRect(),fit=s.objectFit;if(fit!=='contain'&&fit!=='cover')return r;
+const k=Math[fit==='contain'?'min':'max'](r.width/e.width,r.height/e.height),w=e.width*k,h=e.height*k;
+return{left:r.left+(r.width-w)/2,top:r.top+(r.height-h)/2,width:w,height:h}};
+const gradient=(x,css,X,Y,w,h)=>{
+const stops=[...css.matchAll(/(rgba?\([^)]*\))(?:\s+([\d.]+)%)?/g)];if(stops.length<2)return;
+let g;
+if(css.startsWith('radial')){const at=css.match(/at ([\d.]+)% ([\d.]+)%/),cx=X+w*(at?at[1]/100:.5),cy=Y+h*(at?at[2]/100:.5);g=x.createRadialGradient(cx,cy,0,cx,cy,Math.hypot(Math.max(cx-X,X+w-cx),Math.max(cy-Y,Y+h-cy)))}
+else{const m=css.match(/(-?[\d.]+)deg/),a=(m?+m[1]:180)*Math.PI/180,l=(Math.abs(w*Math.sin(a))+Math.abs(h*Math.cos(a)))/2,dx=Math.sin(a)*l,dy=-Math.cos(a)*l;g=x.createLinearGradient(X+w/2-dx,Y+h/2-dy,X+w/2+dx,Y+h/2+dy)}
+stops.forEach((s,i)=>g.addColorStop(s[2]?Math.min(1,s[2]/100):i/(stops.length-1),s[1]));
+x.fillStyle=g;x.fillRect(X,Y,w,h)};
+const compose=x=>{
+const top=main();if(!top)return;
+const stage=area(top,getComputedStyle(top)),f=x.canvas.width/stage.width;
+x.globalAlpha=1;x.globalCompositeOperation='source-over';x.filter='none';x.fillStyle='#000';x.fillRect(0,0,x.canvas.width,x.canvas.height);
+const order=(e,s)=>root(e)?-1e9:+s.zIndex||0;
+const layers=[...document.querySelectorAll('html,body,body *')].map(e=>[e,getComputedStyle(e)]).sort((a,b)=>order(...a)-order(...b));
+for(const[e,s]of layers){
+if(s.display==='none'||s.visibility==='hidden'||!+s.opacity||/^(BUTTON|INPUT|SELECT|LABEL|A)$/.test(e.tagName))continue;
+const r=area(e,s),X=(r.left-stage.left)*f,Y=(r.top-stage.top)*f,w=r.width*f,h=r.height*f;
+if(!w||!h)continue;
+x.globalAlpha=+s.opacity;x.filter=s.filter||'none';
+x.globalCompositeOperation=s.mixBlendMode==='normal'?'source-over':s.mixBlendMode;
+x.fillStyle=s.backgroundColor;x.fillRect(X,Y,w,h);
+if(s.backgroundImage.includes('gradient'))for(const g of s.backgroundImage.split(/,\s*(?=(?:linear|radial)-gradient)/).reverse())gradient(x,g,X,Y,w,h);
+if(e.tagName==='CANVAS'&&e.width&&e.height)x.drawImage(e,X,Y,w,h)}};
 addEventListener('message',e=>{if(!e.data.record)return;try{
-const type=['video/mp4','video/webm'].find(m=>MediaRecorder.isTypeSupported(m)),bits=[],r=new MediaRecorder(c.captureStream(30),{mimeType:type,videoBitsPerSecond:1e7});
-r.ondataavailable=v=>bits.push(v.data);r.onstop=()=>send({video:new Blob(bits,{type})});
-r.start();if(e.data.tap)c.click();setTimeout(()=>r.stop(),e.data.seconds*1000);
-}catch(x){send({error:x.message})}});
-document.fonts.ready.then(()=>{let len=0;try{len=+total||0}catch{}send(c?{w:c.width,h:c.height,len}:{error:'This file has no canvas, so it cannot be recorded.'})});
-})<\/script>`;
-const inject=h=>{const i=h.lastIndexOf('</body>');return i<0?h+RECORDER:h.slice(0,i)+RECORDER+h.slice(i)};
+const c=main(),out=document.createElement('canvas');out.width=c.width;out.height=c.height;
+const x=out.getContext('2d');let raf;
+const paint=()=>{compose(x);raf=requestAnimationFrame(paint)};
+const type=['video/mp4','video/webm'].find(m=>MediaRecorder.isTypeSupported(m)),bits=[],r=new MediaRecorder(out.captureStream(30),{mimeType:type,videoBitsPerSecond:1e7});
+r.ondataavailable=v=>bits.push(v.data);r.onstop=()=>{cancelAnimationFrame(raf);send({video:new Blob(bits,{type})})};
+if(e.data.tap)c.click();paint();r.start();setTimeout(()=>r.stop(),e.data.seconds*1000);
+}catch(err){send({error:err.message})}});
+document.fonts.ready.then(()=>{const c=main();let len=0;try{len=+total||0}catch{}send(c?{w:c.width,h:c.height,len}:{error:'This file has no canvas, so it cannot be recorded.'})});
+})</script>`;
+const inject=h=>{
+const a=h.search(/<script/i);if(a>=0)h=h.slice(0,a)+PATCH+h.slice(a);
+const i=h.lastIndexOf('</body>');return i<0?h+RECORDER:h.slice(0,i)+RECORDER+h.slice(i)};
 const f=$('hframe'),pill=el('div','<span></span><button>Cancel</button>','hpill');
 pill.hidden=true;document.body.append(pill);
 const label=pill.firstChild;
