@@ -48,22 +48,24 @@ $('sndMusic').onchange=()=>music=$('sndMusic').files[0]||null;
 
 /* drawn and mixed in one place, on one clock, so sound stays in step */
 const stage=async record=>{
-  const sc=scene();if(!sc||stopStage)return;
+  const sc=scene();if(!sc||stopStage)return;stopStage=()=>{};
   const tall=$('tall').checked,W=tall?1080:1920,H=tall?1920:1080,ac=new AudioContext();
   let v,m,lock;
-  try{const decode=async b=>b&&ac.decodeAudioData(await b.arrayBuffer());[v,m]=await Promise.all([decode(voice),decode(music)])}
-  catch{ac.close();return say('That audio file could not be read.')}
+  try{const decode=async b=>b&&ac.decodeAudioData(await b.arrayBuffer());const mood=$('sndMood')?.value;[v,m]=await Promise.all([decode(voice),mood?composeMusic(mood):decode(music)])}
+  catch{ac.close();stopStage=null;return say('That audio file could not be read.')}
   try{await document.fonts.load('800 40px "Baloo 2"')}catch{}
   try{lock=await navigator.wakeLock.request('screen')}catch{}
-  const total=v?v.duration+.6:+sc.seconds,out=ac.createMediaStreamDestination(),t0=ac.currentTime+.3;
+  const total=v?v.duration+.6:+sc.seconds;
+  const data=v?await syncCaptions(v,voice,sc.motion,total):sc.motion;
+  const out=ac.createMediaStreamDestination(),t0=ac.currentTime+.3;
   const wire=node=>{node.connect(out);node.connect(ac.destination)};
   const sound=(buffer,level,when,loop=false)=>{const s=ac.createBufferSource(),g=ac.createGain();s.buffer=buffer;s.loop=loop;g.gain.value=level;s.connect(g);wire(g);s.start(when);return s};
   const tone=(when,from,to,len,level)=>{const o=ac.createOscillator(),g=ac.createGain();o.frequency.setValueAtTime(from,when);o.frequency.exponentialRampToValueAtTime(to,when+len);g.gain.setValueAtTime(level,when);g.gain.exponentialRampToValueAtTime(.001,when+len);o.connect(g);wire(g);o.start(when);o.stop(when+len)};
   if($('sndFx').checked){
     const noise=ac.createBuffer(1,ac.sampleRate*.4,ac.sampleRate),d=noise.getChannelData(0);
     for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*Math.sin(Math.PI*i/d.length);
-    const k=total/sc.motion.reduce((a,g)=>a+g.dur,0);let o=0;
-    sc.motion.forEach((g,i)=>{
+    const k=total/data.reduce((a,g)=>a+g.dur,0);let o=0;
+    data.forEach((g,i)=>{
       const at=s=>t0+(o+s)*k;
       if(i){const s=ac.createBufferSource(),f=ac.createBiquadFilter(),level=ac.createGain();s.buffer=noise;f.type='bandpass';f.frequency.setValueAtTime(300,at(0));f.frequency.exponentialRampToValueAtTime(3500,at(0)+.4);level.gain.value=.35;s.connect(f);f.connect(level);wire(level);s.start(at(0))}
       if(g.type!='meter')g.items.forEach((_,j)=>tone(at(.6+j*g.dur*.5/g.items.length),700,250,.12,.25));
@@ -71,7 +73,7 @@ const stage=async record=>{
       o+=g.dur;
     });
   }
-  if(v)sound(v,1,t0);
+  if(v){const s=ac.createBufferSource(),rumble=ac.createBiquadFilter(),even=ac.createDynamicsCompressor();s.buffer=v;rumble.type='highpass';rumble.frequency.value=90;s.connect(rumble);rumble.connect(even);wire(even);s.start(t0)}
   if(m)sound(m,v?.14:.5,t0,true);
 
   const box=el('div',`<canvas></canvas><button>${record?'Cancel':'Close'}</button>`);box.className='stage';document.body.append(box);
@@ -99,7 +101,7 @@ const stage=async record=>{
   const frame=()=>{
     const now=ac.currentTime-t0;
     x.setTransform(1,0,0,1,0,0);
-    motionEngine(x,Math.max(0,Math.min(now,total)),W,H,sc.motion,total);
+    motionEngine(x,Math.max(0,Math.min(now,total)),W,H,data,total);
     x.setTransform(1,0,0,1,0,0);
     if(logo?.naturalWidth)x.drawImage(logo,W-230,70,190,190*logo.naturalHeight/logo.naturalWidth);
     if(now<total)raf=requestAnimationFrame(frame);else finish(true);

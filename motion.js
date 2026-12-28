@@ -49,8 +49,10 @@ g.items.forEach((label,j)=>{
 ctx.restore();
 
 /* captions with the spoken word highlighted */
-let c=p*g.lines.join('').length,m=0;while(m<g.lines.length-1&&c>=g.lines[m].length)c-=g.lines[m++].length;
-const words=g.lines[m].split(' '),now=Math.floor(c/g.lines[m].length*words.length),rows=[[]];
+let c=p*g.lines.join('').length,m=0,q=g.t?Math.max(0,g.t.filter(v=>v<=s).length-1):0;
+if(g.t)while(m<g.lines.length-1&&q>=g.lines[m].split(' ').length)q-=g.lines[m++].split(' ').length;
+else while(m<g.lines.length-1&&c>=g.lines[m].length)c-=g.lines[m++].length;
+const words=g.lines[m].split(' '),now=g.t?q:Math.floor(c/g.lines[m].length*words.length),rows=[[]];
 font(56);ctx.textBaseline='middle';ctx.textAlign='left';
 let used=0;words.forEach((word,q)=>{const ww=ctx.measureText(word+' ').width;if(used+ww>VW-200&&used){rows.push([]);used=0}rows.at(-1).push([word,q,ww]);used+=ww});
 const mid=tall?1660:940;

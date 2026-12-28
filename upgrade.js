@@ -1,7 +1,7 @@
 (()=>{
 const make=(tag,html)=>{const n=document.createElement(tag);n.innerHTML=html;return n};
 const [setup,style]=document.querySelectorAll('section');
-const SECRET=['ss_key','ss_groq','ss_orouter'];
+const SECRET=['ss_key','ss_groq','ss_orouter','ss_cfpass'];
 const free=[['groq','Groq','https://api.groq.com/openai/v1/chat/completions','openai/gpt-oss-120b'],['orouter','OpenRouter','https://openrouter.ai/api/v1/chat/completions','openrouter/free']];
 
 /* Free AI first, Gemini last */
